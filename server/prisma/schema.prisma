@@ -1,0 +1,337 @@
+// -------------------------------
+// DATABASE PROVIDER
+// -------------------------------
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -------------------------------
+// GENERATE CLIENT
+// -------------------------------
+generator client {
+  provider = "prisma-client-js"
+}
+
+// -------------------------------
+// ENUMS
+// -------------------------------
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LEAVE   // 👈 new
+}
+
+
+enum AnnouncementAudience {
+  ALL
+  TEACHERS
+  STUDENTS
+}
+
+enum FeeStatus {
+  PENDING
+  PARTIAL
+  PAID
+}
+
+enum Weekday {
+  MON
+  TUE
+  WED
+  THU
+  FRI
+  SAT
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+
+enum CommunicationType {
+  NOTE
+  CALL
+  MEETING
+  WHATSAPP
+  EMAIL
+}
+
+enum CommunicationChannel {
+  PORTAL
+  PHONE
+  WHATSAPP
+  EMAIL
+  OTHER
+}
+
+enum CommunicationVisibility {
+  INTERNAL   // Admin + Teacher only
+  STUDENT    // Also visible to student
+}
+
+// -------------------------------
+// MODELS
+// -------------------------------
+
+// USERS (Login accounts)
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  name      String
+  role      Role
+
+
+  // 👇 NEW (all optional so old data still works)
+  phone     String?    // contact number
+  address   String?    // full address
+  announcements Announcement[] @relation("UserAnnouncements")
+  assignments   Assignment[]   @relation("UserAssignments")
+  actedLeaves LeaveRequest[] @relation("LeaveActedBy") // 👈 add this
+  communications StudentCommunication[] @relation("UserToCommunications")
+
+
+
+
+
+  student   Student?
+  teacher   Teacher?
+  createdAt DateTime @default(now())
+  
+}
+
+model Announcement {
+  id          Int                    @id @default(autoincrement())
+  title       String
+  body        String
+  audience    AnnouncementAudience   @default(ALL)
+  createdAt   DateTime               @default(now())
+
+  createdById Int
+  createdBy   User                   @relation("UserAnnouncements", fields: [createdById], references: [id])
+}
+
+
+// TEACHERS (Profile info)
+model Teacher {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @unique
+  user      User     @relation(fields: [userId], references: [id])
+  subject   String?
+
+  // Classes taught as class teacher
+  classes   Class[]  @relation("ClassTeacher")
+  timetableEntries TimetableEntry[]
+
+
+  phone     String?
+  dob       String?   // or DateTime if you prefer
+  qualification String?
+}
+
+// STUDENTS (Profile info)
+model Student {
+  id      Int    @id @default(autoincrement())
+  rollNo  String
+  userId  Int    @unique
+  classId Int?
+
+  user   User   @relation(fields: [userId], references: [id])
+  class  Class? @relation(fields: [classId], references: [id])
+  Attendance Attendance[]
+  leaves    LeaveRequest[]
+  marks      Mark[]
+  fees      Fee[]
+  communications StudentCommunication[] @relation("StudentToCommunications")
+
+
+
+
+
+  // 👇 NEW
+  dob         String?  // or DateTime if you prefer
+  gender      String?  // "MALE" | "FEMALE" | "OTHER" or free text
+  parentName  String?
+  parentPhone String?
+}
+
+
+
+
+model Fee {
+  id          Int        @id @default(autoincrement())
+  studentId   Int
+  student     Student    @relation(fields: [studentId], references: [id])
+
+  academicYear String
+  term         String     @default("GENERAL") // e.g. "Term 1", "Term 2", "Annual"
+
+  amountDue   Int
+  amountPaid  Int        @default(0)
+  status      FeeStatus  @default(PENDING)
+
+  dueDate     DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([studentId, academicYear, term])
+}
+
+
+// CLASS (A section/group of students)
+model Class {
+  id        Int      @id @default(autoincrement())
+  name      String
+  section   String?
+
+  // Class Teacher (optional)
+  teacherId Int?
+  teacher   Teacher? @relation("ClassTeacher", fields: [teacherId], references: [id])
+
+  // Students in class
+  students  Student[]
+
+  // Attendance records
+  Attendance Attendance[]
+  assignments Assignment[]
+
+
+  exams      Exam[]
+  timetableEntries TimetableEntry[]
+
+
+}
+
+model Assignment {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String
+  dueDate     DateTime
+  createdAt   DateTime @default(now())
+
+  classId Int
+  class   Class @relation(fields: [classId], references: [id])
+
+  createdById Int
+  createdBy   User  @relation("UserAssignments", fields: [createdById], references: [id])
+}
+
+
+// ATTENDANCE (Daily present/absent status)
+model Attendance {
+  id         Int      @id @default(autoincrement())
+
+  /// Date in "YYYY-MM-DD" format, e.g. "2025-12-06"
+  date       String
+
+  status     AttendanceStatus @default(PRESENT)
+
+  // Student relation
+  studentId  Int
+  student    Student @relation(fields: [studentId], references: [id])
+
+  // Class relation
+  classId    Int
+  class      Class   @relation(fields: [classId], references: [id])
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Prevent duplicate marking for same student on same day
+  @@unique([date, studentId])
+}
+
+model Exam {
+  id        Int      @id @default(autoincrement())
+  name      String           // e.g. "Unit Test 1"
+  term      String?          // e.g. "Term 1", "Mid Term"
+  subject   String           // e.g. "Maths"
+  date      String?          // keep as string like "2025-12-05"
+  classId   Int?
+  class     Class?   @relation(fields: [classId], references: [id])
+  marks     Mark[]
+
+  createdAt DateTime @default(now())
+}
+
+model TimetableEntry {
+  id        Int      @id @default(autoincrement())
+  day       Weekday
+  startTime String   // "09:00"
+  endTime   String   // "09:45"
+  subject   String
+
+  classId   Int
+  class     Class    @relation(fields: [classId], references: [id])
+
+  teacherId Int?
+  teacher   Teacher? @relation(fields: [teacherId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+model LeaveRequest {
+  id            Int         @id @default(autoincrement())
+  studentId     Int
+  student       Student     @relation(fields: [studentId], references: [id])
+
+  fromDate      DateTime
+  toDate        DateTime
+  reason        String
+  status        LeaveStatus @default(PENDING)
+
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  actedByUserId Int?
+  actedByUser   User?       @relation("LeaveActedBy", fields: [actedByUserId], references: [id])
+}
+
+
+
+model Mark {
+  id        Int      @id @default(autoincrement())
+  studentId Int
+  examId    Int
+  obtained  Int
+  maxMarks  Int
+
+  student   Student @relation(fields: [studentId], references: [id])
+  exam      Exam    @relation(fields: [examId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([studentId, examId]) // one mark per student per exam
+}
+
+model StudentCommunication {
+  id           Int                     @id @default(autoincrement())
+
+  student      Student                 @relation("StudentToCommunications", fields: [studentId], references: [id])
+  studentId    Int
+
+  createdBy    User                    @relation("UserToCommunications", fields: [createdById], references: [id])
+  createdById  Int
+
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  type         CommunicationType       @default(NOTE)
+  channel      CommunicationChannel    @default(PORTAL)
+  subject      String?
+  body         String
+
+  visibility   CommunicationVisibility @default(INTERNAL)
+
+  followUpDate DateTime?
+  isImportant  Boolean                 @default(false)
+}
